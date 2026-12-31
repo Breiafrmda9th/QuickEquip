@@ -1,0 +1,92 @@
+using System;
+using GTA;
+using GTA.Native;
+
+// Watches your FPS and trims the world harder only when it drops
+public class LiveBoost : Script
+{
+    private const bool ShowStatus = true;   // false hides the text on your stream
+
+    // Level 0 = light, 1 = medium, 2 = hard
+    private static readonly float[] People = { 0.5f, 0.25f, 0.0f };
+    private static readonly float[] Cars = { 0.5f, 0.25f, 0.05f };
+    private static readonly float[] Detail = { 0.85f, 0.7f, 0.55f };
+
+    private float seconds;
+    private int frames, level = 1, goodRuns, nextClean, fps = 30;
+
+    public LiveBoost()
+    {
+        Tick += OnTick;
+        Interval = 0;
+    }
+
+    private void OnTick(object sender, EventArgs e)
+    {
+        Ped me = Game.Player.Character;
+        if (me == null || !me.Exists()) return;
+
+        Measure();
+        Trim();
+
+        if (Game.GameTime >= nextClean)
+        {
+            nextClean = Game.GameTime + 15000;
+            Clean(me);
+        }
+        if (ShowStatus) Status();
+    }
+
+    // Every 3 seconds: below 26 FPS go harder, steady 29+ for a while eases off
+    private void Measure()
+    {
+        seconds += Game.LastFrameTime;
+        frames++;
+        if (seconds < 3f) return;
+
+        fps = (int)(frames / seconds + 0.5f);
+        seconds = 0f;
+        frames = 0;
+
+        if (fps < 26) { if (level < 2) level++; goodRuns = 0; }
+        else if (fps >= 29) { if (++goodRuns >= 5 && level > 0) { level--; goodRuns = 0; } }
+        else goodRuns = 0;
+    }
+
+    private void Trim()
+    {
+        float people = People[level], cars = Cars[level];
+        Function.Call(Hash.SET_PED_DENSITY_MULTIPLIER_THIS_FRAME, people);
+        Function.Call(Hash.SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME, people, people);   // idle animations
+        Function.Call(Hash.SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME, cars);
+        Function.Call(Hash.SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME, cars);
+        Function.Call(Hash.SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME, cars);
+        Function.Call((Hash)0xA76359FC80B2438E, Detail[level]);   // detail distance
+    }
+
+    // Lets go of far bodies and wrecks, and clears smoke and fire effects when struggling
+    private void Clean(Ped me)
+    {
+        foreach (Ped p in World.GetAllPeds())
+            if (p.Exists() && p.IsDead && !p.IsPersistent && p.Position.DistanceTo(me.Position) > 40f)
+                p.Delete();
+
+        foreach (Vehicle v in World.GetAllVehicles())
+            if (v.Exists() && v.IsDead && !v.IsPersistent && v.Position.DistanceTo(me.Position) > 60f)
+                v.Delete();
+
+        if (level == 2)
+            Function.Call(Hash.REMOVE_PARTICLE_FX_IN_RANGE,
+                me.Position.X, me.Position.Y, me.Position.Z, 40f);
+    }
+
+    private void Status()
+    {
+        Function.Call(Hash.SET_TEXT_FONT, 4);
+        Function.Call(Hash.SET_TEXT_SCALE, 0.26f, 0.26f);
+        Function.Call(Hash.SET_TEXT_COLOUR, 255, 255, 255, 200);
+        Function.Call(Hash.BEGIN_TEXT_COMMAND_DISPLAY_TEXT, "STRING");
+        Function.Call(Hash.ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME, fps + " FPS  boost " + (level + 1));
+        Function.Call(Hash.END_TEXT_COMMAND_DISPLAY_TEXT, 0.48f, 0.005f);
+    }
+}
